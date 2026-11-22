@@ -2,11 +2,8 @@
 #include <ShlObj.h>
 #include <spdlog/sinks/basic_file_sink.h>
 
-#include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstring>
-#include <string>
 
 namespace
 {
@@ -14,8 +11,9 @@ namespace
     // reaches the HUD as a ShowHUDMessageEvent sent through BSTEventSource<ShowHUDMessageEvent>::Notify. Fallout4VR.exe
     // 1.2.72.0 sends that event from exactly three places, all into the Notify at kNotify: SendHUDMessage::ShowHUDMessage
     // (CALL at kShowSite), its radio-icon variant used for "%s signal found." (CALL at kRadioSite) and a third sender
-    // that tail-calls it (JMP at kTailSite). Each is redirected to filteredNotify, which drops the messages whose text
-    // contains one of kHidden and passes the rest on unchanged. RVAs and bytes from ghidra_fo4vr and the unpacked exe.
+    // that tail-calls it (JMP at kTailSite). Each is redirected to droppedNotify, so no HUD message line is shown.
+    // Quest, location and level-up notices use other events and are not affected. RVAs and bytes from ghidra_fo4vr and
+    // the unpacked exe.
     constexpr std::uintptr_t kNotify = 0xAFEDC0;
     constexpr std::array<std::uint8_t, 12> kNotifyBytes{ 0x48, 0x89, 0x54, 0x24, 0x10, 0x57, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x78 };
     constexpr std::uintptr_t kShowSite = 0xAFBE88;   // E8 rel32
@@ -29,47 +27,16 @@ namespace
         RE::BSFixedString sound;    // 08
     };
 
-    // Lower-case fragments; a message containing one is not shown. Script and mod chatter only: quest, location and
-    // level-up notices use other events and are never seen here.
-    constexpr std::array<std::string_view, 12> kHidden{
-        "signal found",                                     // radio stations, at every new game and travel
-        "installed",                                        // "<mod> installed", "installed successfully"
-        "initialized", "initialised",                       // "<mod> MCM control quest initialized"
-        "leveled list", "levelled list", "level list",      // "added to leveled lists"
-        "launched",
-        "holotape",                                         // settings holotapes handed out at start
-        "settings",
-        "mcm",
-        "version",                                          // "<mod> version x.y running"
-    };
-
-    using Notify = void (*)(void* a_source, const ShowHUDMessageEvent* a_event);
-    Notify s_notify{ nullptr };
-
     std::uintptr_t live(std::uintptr_t a_rva) { return REL::Module::get().base() + a_rva; }
 
-    bool hidden(std::string_view a_text)
-    {
-        std::string lower(a_text);
-        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return std::ranges::any_of(kHidden, [&](std::string_view fragment) { return lower.find(fragment) != std::string::npos; });
-    }
-
     // Runs on whichever thread sends the message (the game thread, or a Papyrus VM thread for Debug.Notification);
-    // it reads only the constant table above and logs through spdlog's thread-safe sink.
-    void filteredNotify(void* a_source, const ShowHUDMessageEvent* a_event) noexcept
+    // it only logs, through spdlog's thread-safe sink, so the log still shows what the HUD would have said.
+    void droppedNotify(void*, const ShowHUDMessageEvent* a_event) noexcept
     {
         try {
-            const std::string_view text = a_event ? std::string_view(a_event->message.c_str()) : std::string_view{};
-            if (!text.empty() && hidden(text)) {
-                spdlog::info("hidden: {}", text);
-                return;
-            }
-            spdlog::info("shown: {}", text);
+            spdlog::info("hidden: {}", a_event ? a_event->message.c_str() : "");
         } catch (...) {
-            // a failed check or log line never costs the player a message
         }
-        s_notify(a_source, a_event);
     }
 
     bool siteTargets(std::uintptr_t a_site, std::uint8_t a_opcode, std::uintptr_t a_target)
@@ -92,12 +59,11 @@ namespace
             spdlog::error("a ShowHUDMessageEvent call site differs; filter not installed");
             return false;
         }
-        s_notify = reinterpret_cast<Notify>(notify);
         auto& trampoline = F4SE::GetTrampoline();
-        trampoline.write_call<5>(live(kShowSite), &filteredNotify);
-        trampoline.write_call<5>(live(kRadioSite), &filteredNotify);
-        trampoline.write_branch<5>(live(kTailSite), &filteredNotify);
-        spdlog::info("filter installed ({} hidden fragments)", kHidden.size());
+        trampoline.write_call<5>(live(kShowSite), &droppedNotify);
+        trampoline.write_call<5>(live(kRadioSite), &droppedNotify);
+        trampoline.write_branch<5>(live(kTailSite), &droppedNotify);
+        spdlog::info("filter installed: HUD message lines are hidden");
         return true;
     }
 
