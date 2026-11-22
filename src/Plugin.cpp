@@ -67,6 +67,90 @@ namespace
         return true;
     }
 
+    // HUD parts hidden by scaling them to 0, the edit HUIDE VR makes in its loose meshes, done at runtime because loose
+    // copies of these meshes do not replace Fallout4_VR - Main.ba2's: compass_GRP in world_HMD_status.nif (the compass)
+    // and questAnim__:0 in world_HMD_info.nif (the quest started / completed animation). Both meshes hang under the
+    // player's HMD nodes (F4VR-CommonFramework finds world_HMD_info.nif under uprightHmdNode); nothing resets these
+    // scales, so setting them each time the HMD HUD menus open or a load ends keeps the parts hidden.
+    constexpr std::array<std::string_view, 2> kHiddenParts{ "compass_GRP", "questAnim__:0" };
+    constexpr int kSearchDepth = 10;
+    std::array<bool, kHiddenParts.size()> s_missingLogged{};  // game thread only (hideParts runs as an F4SE task)
+
+    RE::NiAVObject* findObject(RE::NiAVObject* a_object, std::string_view a_name, int a_depth)
+    {
+        if (!a_object) {
+            return nullptr;
+        }
+        if (const char* name = a_object->name.c_str(); name && a_name == name) {
+            return a_object;
+        }
+        auto* node = a_object->IsNode();
+        if (!node || a_depth == 0) {
+            return nullptr;
+        }
+        for (auto& child : node->GetRuntimeData().children) {
+            if (auto* found = findObject(child.get(), a_name, a_depth - 1)) {
+                return found;
+            }
+        }
+        return nullptr;
+    }
+
+    void hideParts()
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player) {
+            return;
+        }
+        for (std::size_t i = 0; i < kHiddenParts.size(); ++i) {
+            RE::NiAVObject* part = findObject(player->vrNodes.uprightHmdNode, kHiddenParts[i], kSearchDepth);
+            if (!part) {
+                part = findObject(player->vrNodes.hmdNode, kHiddenParts[i], kSearchDepth);
+            }
+            if (!part) {
+                if (!s_missingLogged[i]) {
+                    s_missingLogged[i] = true;
+                    spdlog::warn("{} not found under the HMD nodes yet", kHiddenParts[i]);
+                }
+                continue;
+            }
+            if (part->local.scale != 0.0F) {
+                part->local.scale = 0.0F;
+                spdlog::info("{} hidden", kHiddenParts[i]);
+            }
+        }
+    }
+
+    class HudMenuSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+    {
+    public:
+        RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+        {
+            const bool hudOpened = a_event.opening && (a_event.menuName == "WSHMDHUDInfo" || a_event.menuName == "WSHMDHUDStatus" ||
+                                                          a_event.menuName == "HUDMenu");
+            const bool loadEnded = !a_event.opening && a_event.menuName == "LoadingMenu";
+            if (hudOpened || loadEnded) {
+                if (const auto* tasks = F4SE::GetTaskInterface()) {
+                    tasks->AddTask([] { hideParts(); });
+                }
+            }
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    };
+    HudMenuSink s_hudMenuSink;
+
+    void F4SEAPI onMessage(F4SE::MessagingInterface::Message* a_message) noexcept
+    {
+        if (a_message && a_message->type == F4SE::MessagingInterface::kGameDataReady) {
+            if (auto* ui = RE::UI::GetSingleton()) {
+                ui->RegisterSink<RE::MenuOpenCloseEvent>(&s_hudMenuSink);
+                spdlog::info("HUD parts: watching the HUD menus");
+            } else {
+                spdlog::error("HUD parts: no UI; compass and quest animation stay visible");
+            }
+        }
+    }
+
     void initializeLog()
     {
         wchar_t documents[MAX_PATH]{};
@@ -118,6 +202,10 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
         F4SE::AllocTrampoline(64);
         if (!installFilter()) {
             return false;
+        }
+        const auto* messaging = F4SE::GetMessagingInterface();
+        if (!messaging || !messaging->RegisterListener(onMessage)) {
+            spdlog::error("F4SE message registration failed; compass and quest animation stay visible");
         }
         spdlog::info("Load complete");
         return true;
