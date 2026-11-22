@@ -68,11 +68,13 @@ namespace
     }
 
     // HUD parts hidden by scaling them to 0, the edit HUIDE VR makes in its loose meshes, done at runtime because loose
-    // copies of these meshes do not replace Fallout4_VR - Main.ba2's: compass_GRP in world_HMD_status.nif (the compass)
-    // and questAnim__:0 in world_HMD_info.nif (the quest started / completed animation). Both meshes hang under the
-    // player's HMD nodes (F4VR-CommonFramework finds world_HMD_info.nif under uprightHmdNode); nothing resets these
-    // scales, so setting them each time the HMD HUD menus open or a load ends keeps the parts hidden.
-    constexpr std::array<std::string_view, 2> kHiddenParts{ "compass_GRP", "questAnim__:0" };
+    // copies of these meshes do not replace Fallout4_VR - Main.ba2's. compass_GRP is in world_HMD_status.nif (the
+    // compass); world_HMD_info.nif holds one panel per HUD element: quest_:0 (quest started / completed / objective
+    // notices with their Vault Boy), questAnim__:0 (the quest animation) and message_:0 (notifications and tutorial
+    // help messages). Both meshes hang under the player's HMD nodes (world_HMD_info.nif under uprightHmdNode's lag
+    // node); nothing resets these scales, so setting them each time the HMD HUD menus open or a load ends keeps the
+    // parts hidden.
+    constexpr std::array<std::string_view, 4> kHiddenParts{ "compass_GRP", "quest_:0", "questAnim__:0", "message_:0" };
     constexpr int kSearchDepth = 10;
     std::array<bool, kHiddenParts.size()> s_missingLogged{};  // game thread only (hideParts runs as an F4SE task)
 
