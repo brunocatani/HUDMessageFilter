@@ -2,7 +2,7 @@
 
 A Fallout 4 VR F4SE plugin that hides HUD clutter: every HUD message line (script notifications, item added, mod chatter such as "<mod> installed", the radio's "<station> signal found."), the compass, quest notices and tutorial help messages.
 
-**HUD Message Filter is a personal mod.** It is not on Nexus Mods and will not be released there. It has no packaged release and no support: this repository is its source, and you build and use it at your own risk. You may use its code in your own mods. You may not release it, or bundle it into your own mod, mod list or pack, without the author's explicit permission. See [License](#license).
+**HUD Message Filter is a personal mod.** The author will not release it on Nexus Mods, so do not expect it there: what is in this repository is all that is provided. It has no packaged release and no support, and you build and use it at your own risk. You may use its code in your own mods. You may not release it, or bundle it into your own mod, mod list or pack, without the author's explicit permission. See [License](#license).
 
 ## What it leaves alone
 
